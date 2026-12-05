@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       context:
-        description: "Channel directory (bambuddy or bambuddy-daily)"
+        description: "Channel directory (bambuddy, bambuddy-daily or farm-agent)"
         required: true
         type: string
       version:
@@ -51,12 +51,18 @@ jobs:
       - name: Check config, translations and scripts
         run: python3 tests/lint.py ${{ inputs.context }}
 
+      # Fork: the service directory differs per app (bambuddy, farm-agent).
       - name: Check shell syntax
+        env:
+          CONTEXT: ${{ inputs.context }}
         run: |
-          bash -n ${{ inputs.context }}/rootfs/etc/services.d/bambuddy/run
-          bash -n ${{ inputs.context }}/rootfs/etc/services.d/bambuddy/finish
+          for script in "${CONTEXT}"/rootfs/etc/services.d/*/run "${CONTEXT}"/rootfs/etc/services.d/*/finish; do
+            bash -n "${script}"
+          done
           bash -n tests/smoke.sh
           bash -n tests/image-checks.sh
+          bash -n tests/farm-agent/smoke.sh
+          bash -n tests/farm-agent/image-checks.sh
           bash -n .github/scripts/resolve-build-args.sh
 
   container-tests:
@@ -107,15 +113,28 @@ jobs:
           tags: bambuddy:test
           # digest_arg is empty for stable; build-push-action drops empty lines.
           build-args: |
-            BAMBUDDY_VERSION=${{ steps.version.outputs.version }}
+            ${{ steps.version.outputs.version_arg }}=${{ steps.version.outputs.version }}
             BUILD_ARCH=${{ matrix.ha_arch }}
             ${{ steps.version.outputs.digest_arg }}
 
+      # Fork: farm-agent has its own checks (tests/farm-agent/).
       - name: Check image contents
         env:
           CONTEXT: ${{ inputs.context }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: bash tests/image-checks.sh "${CONTEXT}" bambuddy:test "${VERSION}"
+        run: |
+          if [ "${CONTEXT}" = "farm-agent" ]; then
+            bash tests/farm-agent/image-checks.sh "${CONTEXT}" bambuddy:test "${VERSION}"
+          else
+            bash tests/image-checks.sh "${CONTEXT}" bambuddy:test "${VERSION}"
+          fi
 
       - name: Start app in every test scenario
-        run: bash tests/smoke.sh bambuddy:test
+        env:
+          CONTEXT: ${{ inputs.context }}
+        run: |
+          if [ "${CONTEXT}" = "farm-agent" ]; then
+            bash tests/farm-agent/smoke.sh bambuddy:test
+          else
+            bash tests/smoke.sh bambuddy:test
+          fi

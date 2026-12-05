@@ -25,6 +25,26 @@
 >   у гілці, конфлікти — на користь апстріму, потім перевірити всі `# Fork:` місця
 >   і `image:`/`version:`/`url:` у `bambuddy/config.yaml`.
 
+## Застосунок `farm-agent` (з 2026-12-06)
+
+Агент сервісу Farm (`github.com/grengojbo/farm`, приватний; PDD §12.1) — окремий застосунок у
+цьому ж репозиторії, каталог `farm-agent/`, slug `farm_agent`, образ
+`ghcr.io/grengojbo/addon-farm-agent` (**публічний** пакет, інакше Supervisor отримає 401).
+
+- Тільки вихідні з'єднання: без `host_network`, портів, `webui`, `watchdog` (lint це перевіряє).
+- База — `ghcr.io/home-assistant/base:3.24` + бінарка з `ghcr.io/grengojbo/farm-agent:<версія>`;
+  `run` перетворює налаштування застосунку на змінні середовища агента, секрети не логуються.
+- Версія = тег `agent-v<semver>` у farm. `auto-update.yml` (jobs `*-agent`) бере найвищий semver
+  із тегів публічного пакета `farm-agent` (farm приватний — `git ls-remote` не бачить), валідує,
+  збирає, комітить `farm-agent/config.yaml` і `CHANGELOG.md`. Невдала версія блокується тегом
+  `auto-update-blocked/agent-<версія>`. Крон гальмує — після тегу запускати workflow вручну.
+- Ручна перезбірка: `build.yml`, channel `agent`. Збірка й версіонування `bambuddy/` і
+  `bambuddy-daily/` не змінились: спільні `_build.yml`/`_validate.yml` беруть ім'я build-arg
+  (`version_arg`) з `resolve-build-args.sh`.
+- Тести: `tests/lint.py farm-agent`, `tests/farm-agent/image-checks.sh`, `tests/farm-agent/smoke.sh`
+  (mock Supervisor + фейковий Farm у мережевому просторі застосунку). Локально на macOS із colima
+  запускати з `TMPDIR` у `$HOME` — тимчасові теки поза ним у VM не монтуються.
+
 ## Ланцюжок репозиторіїв
 
 | Роль | Репозиторій |

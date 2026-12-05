@@ -17,7 +17,7 @@ on:
       channel:
         description: "Which channel to build and push"
         type: choice
-        options: [both, stable, daily]
+        options: [both, stable, daily, agent]
         default: both
       run_tests:
         description: "Run the validation first (lint and container tests)"
@@ -72,6 +72,36 @@ jobs:
     with:
       context: bambuddy
       image: ghcr.io/grengojbo/addon-bambuddy
+    permissions:
+      contents: read
+      packages: write
+
+  # Fork: rebuild the Farm agent app for the version in farm-agent/config.yaml (e.g. after a
+  # Dockerfile or rootfs change). New versions come from auto-update.yml.
+  validate-agent:
+    name: Validate Farm Agent
+    needs: only-main
+    if: inputs.run_tests && inputs.channel == 'agent'
+    uses: ./.github/workflows/_validate.yml
+    with:
+      context: farm-agent
+      smoke: true
+    permissions:
+      contents: read
+
+  build-agent:
+    name: Build Farm Agent
+    needs: [only-main, validate-agent]
+    if: >-
+      always()
+      && needs.only-main.result == 'success'
+      && inputs.channel == 'agent'
+      && needs.validate-agent.result != 'failure'
+      && needs.validate-agent.result != 'cancelled'
+    uses: ./.github/workflows/_build.yml
+    with:
+      context: farm-agent
+      image: ghcr.io/grengojbo/addon-farm-agent
     permissions:
       contents: read
       packages: write

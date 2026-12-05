@@ -11,6 +11,8 @@
 #   version      the BamBuddy version (config.yaml is the single source)
 #   digest_arg   "BAMBUDDY_DIGEST=sha256:..." for channels whose Dockerfile pins
 #                its upstream base by digest (daily), empty otherwise
+#   version_arg  name of the Dockerfile ARG that takes the version: AGENT_VERSION for
+#                farm-agent (fork), BAMBUDDY_VERSION for the BamBuddy channels
 #   description  one-line text for the GHCR package page (text only, max 512
 #                characters). GHCR reads it from the manifest annotations, not
 #                from the Dockerfile label, for multi-arch images.
@@ -34,6 +36,17 @@ if [ -z "${VERSION}" ]; then
 fi
 echo "version=${VERSION}" >> "${OUT}"
 echo "Version: ${VERSION}"
+
+# Fork: farm-agent is not BamBuddy - own build-arg, no upstream digest, own description.
+if [ "${CONTEXT}" = "farm-agent" ]; then
+  echo "version_arg=AGENT_VERSION" >> "${OUT}"
+  echo "digest_arg=" >> "${OUT}"
+  DESCRIPTION="Farm Agent ${VERSION} · Home Assistant app · agent image ghcr.io/grengojbo/farm-agent:${VERSION}"
+  echo "description=${DESCRIPTION}" >> "${OUT}"
+  echo "Description: ${DESCRIPTION}"
+  exit 0
+fi
+echo "version_arg=BAMBUDDY_VERSION" >> "${OUT}"
 
 if grep -q '^ARG BAMBUDDY_DIGEST' "${CONTEXT}/Dockerfile"; then
   if [ -z "${DIGEST}" ] && [ -f "${CONTEXT}/upstream.digest" ]; then

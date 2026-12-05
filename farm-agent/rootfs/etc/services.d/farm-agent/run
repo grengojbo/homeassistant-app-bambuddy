@@ -1,0 +1,38 @@
+#!/usr/bin/with-contenv bashio
+# ==============================================================================
+# Home Assistant App: Farm Agent
+# Turns the app options (/data/options.json, read through bashio) into the
+# agent's environment (FARM_URL, FARM_AGENT_TOKEN, BAMBUDDY_*, LOG_LEVEL) and
+# starts it. Secrets are exported, never logged.
+# ==============================================================================
+
+for option in farm_url agent_token bambuddy_url bambuddy_api_key; do
+  if ! bashio::config.has_value "${option}"; then
+    bashio::exit.nok "Set '${option}' in the app configuration (see the Documentation tab)."
+  fi
+done
+
+export FARM_URL
+FARM_URL=$(bashio::config 'farm_url')
+export FARM_AGENT_TOKEN
+FARM_AGENT_TOKEN=$(bashio::config 'agent_token')
+export BAMBUDDY_URL
+BAMBUDDY_URL=$(bashio::config 'bambuddy_url')
+export BAMBUDDY_API_KEY
+BAMBUDDY_API_KEY=$(bashio::config 'bambuddy_api_key')
+
+# Optional: "Sign in with BamBuddy" needs Farm's Connected App credentials.
+if bashio::config.has_value 'bambuddy_connect_client_id'; then
+  export BAMBUDDY_CONNECT_CLIENT_ID
+  BAMBUDDY_CONNECT_CLIENT_ID=$(bashio::config 'bambuddy_connect_client_id')
+fi
+if bashio::config.has_value 'bambuddy_connect_client_secret'; then
+  export BAMBUDDY_CONNECT_CLIENT_SECRET
+  BAMBUDDY_CONNECT_CLIENT_SECRET=$(bashio::config 'bambuddy_connect_client_secret')
+fi
+
+export LOG_LEVEL
+LOG_LEVEL=$(bashio::config 'log_level' 'info')
+
+bashio::log.info "Starting farm-agent $(farm-agent -version) -> ${FARM_URL}"
+exec farm-agent
