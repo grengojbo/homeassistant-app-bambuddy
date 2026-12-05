@@ -1,0 +1,22 @@
+configuration:
+  farm_url:
+    name: Адреса Farm
+    description: Адреса сервісу Farm. Агент підключається до wss://<хост>/agent/connect.
+  agent_token:
+    name: Токен агента
+    description: Bearer-токен агента; те саме значення — секрет AGENT_TOKEN у Worker Farm.
+  bambuddy_url:
+    name: Адреса BamBuddy
+    description: BamBuddy, як його бачить цей застосунок. Типово — застосунок BamBuddy на цьому хості (шлюз мережі Supervisor, порт 8000).
+  bambuddy_api_key:
+    name: API-ключ BamBuddy
+    description: API-ключ BamBuddy лише з правами Черга, Читання стану, Бібліотека й Сповіщення; керування принтерами, інвентар і хмара — вимкнені.
+  bambuddy_connect_client_id:
+    name: Client ID застосунку
+    description: 'client_id Farm у BamBuddy: Налаштування → API-ключі → Підключені застосунки. Потрібен для «Увійти через BamBuddy».'
+  bambuddy_connect_client_secret:
+    name: Client secret застосунку
+    description: client_secret, який показують один раз при створенні підключеного застосунку. Зберігається лише тут.
+  log_level:
+    name: Рівень журналу
+    description: Докладність журналу агента.

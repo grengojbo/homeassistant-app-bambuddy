@@ -5,7 +5,7 @@ Each channel is checked against itself only. Stable and Daily may legitimately
 differ while Daily carries an upstream feature Stable has not shipped yet, so a
 difference between the two is reported but never fails the run.
 
-Usage: tests/lint.py [bambuddy bambuddy-daily]
+Usage: tests/lint.py [bambuddy bambuddy-daily farm-agent]
 """
 
 import pathlib
@@ -20,6 +20,31 @@ REQUIRED_KEYS = (
     "name", "version", "slug", "description", "url", "image", "arch", "init",
     "timeout", "host_network", "map", "options", "schema", "webui", "watchdog",
 )
+
+# Fork: farm-agent (the Farm LAN agent) is a different kind of app: no ports, no host network,
+# no web UI, its own service and version build-arg. Channels not listed use the BamBuddy rules.
+PROFILES = {
+    "farm-agent": {
+        "required": ("name", "version", "slug", "description", "url", "image", "arch", "init",
+                     "timeout", "options", "schema"),
+        "forbidden": ("host_network", "ports", "webui", "watchdog", "privileged", "ingress"),
+        "image": "ghcr.io/grengojbo/addon-farm-agent",
+        "service": "farm-agent",
+        "version_arg": "AGENT_VERSION",
+    },
+}
+BAMBUDDY_PROFILE = {
+    "required": REQUIRED_KEYS,
+    "forbidden": (),
+    "image": None,
+    "service": "bambuddy",
+    "version_arg": "BAMBUDDY_VERSION",
+}
+
+
+def profile(name):
+    return PROFILES.get(name, BAMBUDDY_PROFILE)
+
 
 FAILURES = []
 
@@ -43,9 +68,12 @@ def check_config(channel):
     if b"\r" in path.read_bytes():
         fail(name, "config.yaml has CRLF line endings")
 
-    for key in REQUIRED_KEYS:
+    for key in profile(name)["required"]:
         if key not in config:
             fail(name, "config.yaml is missing '{}'".format(key))
+    for key in profile(name)["forbidden"]:
+        if key in config:
+            fail(name, "config.yaml must not set '{}' (outbound-only app)".format(key))
 
     version = config.get("version")
     if not isinstance(version, str) or not version.strip():
@@ -67,7 +95,7 @@ def check_config(channel):
 
     # Fork: Stable is published as grengojbo/addon-bambuddy; Daily keeps
     # upstream's image (not built in the fork).
-    expected_image = {
+    expected_image = profile(name)["image"] or {
         "bambuddy": "ghcr.io/grengojbo/addon-bambuddy",
     }.get(name, "ghcr.io/spegeli/homeassistant-app-{}".format(name))
     if config.get("image") != expected_image:
@@ -79,7 +107,9 @@ def check_config(channel):
     if config.get("init") is not False:
         fail(name, "init must be false (s6-overlay v3)")
 
-    if str(config.get("name", "")).startswith("Bambuddy"):
+    if name in PROFILES:
+        pass
+    elif str(config.get("name", "")).startswith("Bambuddy"):
         fail(name, "display name must spell the product 'BamBuddy'")
 
     options = list(config.get("options") or {})
@@ -125,8 +155,9 @@ def check_translations(channel, config):
 
 def check_scripts(channel):
     name = channel.name
-    run = channel / "rootfs/etc/services.d/bambuddy/run"
-    finish = channel / "rootfs/etc/services.d/bambuddy/finish"
+    service = profile(name)["service"]
+    run = channel / "rootfs/etc/services.d/{}/run".format(service)
+    finish = channel / "rootfs/etc/services.d/{}/finish".format(service)
 
     for path, shebang in ((run, "#!/usr/bin/with-contenv bashio"),
                           (finish, "#!/usr/bin/env bashio")):
@@ -145,6 +176,13 @@ def check_scripts(channel):
     text = run.read_text(encoding="utf-8")
     lines = [line for line in text.strip().split("\n") if line.strip()]
     last = lines[-1]
+    if name in PROFILES:
+        # exec: the agent becomes the service process and gets SIGTERM from s6 directly.
+        if last != "exec {}".format(service):
+            fail(name, "run must end with 'exec {}'".format(service))
+        else:
+            ok("run ends with exec {}".format(service))
+        return
     if not last.startswith("exec uvicorn "):
         fail(name, "run must end with 'exec uvicorn ...' (graceful shutdown)")
     elif "--host 0.0.0.0" not in last or "--port 8000" not in last:
@@ -169,7 +207,8 @@ def check_dockerfile(channel):
         fail(name, 'Dockerfile must set ENTRYPOINT ["/init"]')
     if not re.search(r"^CMD \[\]$", text, re.M):
         fail(name, "Dockerfile must blank the inherited CMD (else a second uvicorn starts)")
-    for label in ('io.hass.version="${BAMBUDDY_VERSION}"', 'io.hass.type="app"',
+    version_label = 'io.hass.version="${{{}}}"'.format(profile(name)["version_arg"])
+    for label in (version_label, 'io.hass.type="app"',
                   'io.hass.arch="${BUILD_ARCH}"'):
         if not re.search(r"^LABEL {}$".format(re.escape(label)), text, re.M):
             fail(name, "Dockerfile must set LABEL {}".format(label))
@@ -232,7 +271,7 @@ def report_channel_drift(channels):
 
 
 def main():
-    channels = [pathlib.Path(arg) for arg in (sys.argv[1:] or ["bambuddy", "bambuddy-daily"])]
+    channels = [pathlib.Path(arg) for arg in (sys.argv[1:] or ["bambuddy", "bambuddy-daily", "farm-agent"])]
     for channel in channels:
         print("\n=== {}".format(channel.name))
         if not channel.is_dir():
@@ -244,7 +283,7 @@ def main():
         check_dockerfile(channel)
         check_upstream_digest(channel)
 
-    report_channel_drift(channels)
+    report_channel_drift([c for c in channels if c.name not in PROFILES])
 
     print()
     if FAILURES:

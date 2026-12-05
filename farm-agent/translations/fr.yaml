@@ -1,0 +1,22 @@
+configuration:
+  farm_url:
+    name: URL de Farm
+    description: Adresse du service Farm. L'agent se connecte à wss://<hôte>/agent/connect.
+  agent_token:
+    name: Jeton de l'agent
+    description: Jeton Bearer de l'agent ; la même valeur est le secret AGENT_TOKEN du Worker Farm.
+  bambuddy_url:
+    name: URL de BamBuddy
+    description: 'BamBuddy tel que cette app le joint. Par défaut : l''app BamBuddy de cet hôte (passerelle du réseau Supervisor, port 8000).'
+  bambuddy_api_key:
+    name: Clé API BamBuddy
+    description: Clé API BamBuddy avec seulement File d'attente, Lecture d'état, Bibliothèque et Notifications ; contrôle des imprimantes, inventaire et cloud désactivés.
+  bambuddy_connect_client_id:
+    name: Client ID de l'app connectée
+    description: client_id de Farm dans BamBuddy Paramètres -> Clés API -> Apps connectées. Nécessaire pour « Se connecter avec BamBuddy ».
+  bambuddy_connect_client_secret:
+    name: Secret client de l'app connectée
+    description: client_secret affiché une seule fois à la création de l'app connectée. Reste uniquement dans cette app.
+  log_level:
+    name: Niveau de log
+    description: Verbosité du journal de l'agent.

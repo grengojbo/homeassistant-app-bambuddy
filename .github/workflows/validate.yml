@@ -43,7 +43,7 @@ on:
       channel:
         description: "Which channel to validate"
         type: choice
-        options: [both, stable, daily]
+        options: [both, stable, daily, agent]
         default: both
 
 # A newer push or pull request update makes the running validation obsolete.
@@ -59,18 +59,31 @@ jobs:
   # other than dev, which gets the quick lint only.
   stable:
     name: Stable
-    if: github.event_name != 'workflow_dispatch' || inputs.channel != 'daily'
+    if: github.event_name != 'workflow_dispatch' || inputs.channel == 'both' || inputs.channel == 'stable'
     uses: ./.github/workflows/_validate.yml
     with:
       context: bambuddy
       smoke: ${{ github.event_name != 'push' || github.ref_name == 'dev' }}
 
+  # Fork: Daily is neither built nor bumped here (see check-daily in auto-update.yml), so its
+  # pinned upstream.digest goes stale once upstream prunes the image and the test can only fail.
   daily:
     name: Daily
-    if: github.event_name != 'workflow_dispatch' || inputs.channel != 'stable'
+    if: >-
+      github.repository_owner == 'Spegeli'
+      && (github.event_name != 'workflow_dispatch' || inputs.channel == 'both' || inputs.channel == 'daily')
     uses: ./.github/workflows/_validate.yml
     with:
       context: bambuddy-daily
+      smoke: ${{ github.event_name != 'push' || github.ref_name == 'dev' }}
+
+  # Fork: the Farm agent app.
+  farm-agent:
+    name: Farm Agent
+    if: github.event_name != 'workflow_dispatch' || inputs.channel == 'both' || inputs.channel == 'agent'
+    uses: ./.github/workflows/_validate.yml
+    with:
+      context: farm-agent
       smoke: ${{ github.event_name != 'push' || github.ref_name == 'dev' }}
 
   # The one check main's ruleset requires; a fixed name stays valid when the
@@ -82,7 +95,7 @@ jobs:
   # check, so a cancelled validation must still run this job and fail it.
   result:
     name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'Validation result' || 'Validation summary' }}
-    needs: [stable, daily]
+    needs: [stable, daily, farm-agent]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -91,12 +104,14 @@ jobs:
         env:
           STABLE: ${{ needs.stable.result }}
           DAILY: ${{ needs.daily.result }}
+          AGENT: ${{ needs.farm-agent.result }}
         run: |
           echo "STABLE: ${STABLE}"
           echo "DAILY:  ${DAILY}"
+          echo "AGENT:  ${AGENT}"
           # skipped = channel left out of a manual run. Anything else but
           # success (failure, cancelled, timed out) fails the check.
-          for result in "${STABLE}" "${DAILY}"; do
+          for result in "${STABLE}" "${DAILY}" "${AGENT}"; do
             case "${result}" in
               success|skipped) ;;
               *) echo "::error::Validation did not pass"; exit 1 ;;

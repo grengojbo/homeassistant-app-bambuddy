@@ -35,6 +35,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.v.outputs.version }}
+      version_arg: ${{ steps.v.outputs.version_arg }}
       digest_arg: ${{ steps.v.outputs.digest_arg }}
       description: ${{ steps.v.outputs.description }}
     steps:
@@ -113,8 +114,10 @@ jobs:
           annotations: |
             manifest:org.opencontainers.image.description=${{ needs.prepare.outputs.description }} · ${{ matrix.tag_arch }} image
           # digest_arg is empty for stable; build-push-action drops empty lines.
+          # Fork: version_arg is BAMBUDDY_VERSION for the BamBuddy channels and
+          # AGENT_VERSION for farm-agent (resolve-build-args.sh).
           build-args: |
-            BAMBUDDY_VERSION=${{ needs.prepare.outputs.version }}
+            ${{ needs.prepare.outputs.version_arg }}=${{ needs.prepare.outputs.version }}
             BUILD_ARCH=${{ matrix.ha_arch }}
             ${{ needs.prepare.outputs.digest_arg }}
 

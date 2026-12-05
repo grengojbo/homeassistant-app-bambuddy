@@ -1,6 +1,7 @@
 name: Auto-update
 
-# Hourly: checks upstream for a new stable release and a new daily build and,
+# Hourly: checks upstream for a new stable release and a new daily build (fork: and
+# a new farm-agent image) and,
 # per channel, runs check -> validate -> build -> commit. A new stable version
 # then gets a reminder issue to review BamBuddy's release notes. Formerly
 # update-versions.yml ("Auto-Update BamBuddy Versions").
@@ -399,6 +400,198 @@ jobs:
           # the hourly retries, so a failed assignment must not prevent it.
           gh issue edit "${URL}" --add-assignee "${OWNER}" \
             || echo "::warning::Could not assign ${URL} to ${OWNER}"
+
+  # ============================================================
+  # Fork: FARM AGENT: check -> validate -> build -> commit
+  # A tag agent-v<semver> in grengojbo/farm publishes ghcr.io/grengojbo/farm-agent:<semver>
+  # (public package). The farm repository is private, so the version comes from the package's
+  # tags, read anonymously, not from git ls-remote.
+  # ============================================================
+  check-agent:
+    name: Check for new Farm Agent
+    needs: only-main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.decide.outputs.changed == 'true' && steps.blocked.outputs.blocked != 'true' }}
+      version: ${{ steps.get_version.outputs.latest }}
+      current: ${{ steps.get_current.outputs.current }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Get latest agent version from the farm-agent image tags
+        id: get_version
+        run: |
+          TOKEN=$(curl -s --retry 3 --retry-delay 5 --retry-all-errors \
+            "https://ghcr.io/token?scope=repository:grengojbo/farm-agent:pull" | jq -r '.token // empty')
+          TAGS=$(curl -s --retry 3 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${TOKEN}" \
+            "https://ghcr.io/v2/grengojbo/farm-agent/tags/list?n=1000" | jq -r '.tags[]?' 2>/dev/null || true)
+          if [ -z "${TAGS}" ]; then
+            echo "::warning::No tags of ghcr.io/grengojbo/farm-agent (not published yet, private, or transient). Skipping."
+            echo "latest=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LATEST=$(echo "${TAGS}" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          echo "latest=${LATEST}" >> "$GITHUB_OUTPUT"
+          echo "Found version: ${LATEST}"
+
+      - name: Get current version from config.yaml
+        id: get_current
+        run: |
+          CURRENT=$(grep '^version:' farm-agent/config.yaml | sed 's/.*"\(.*\)"/\1/')
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "Current version: $CURRENT"
+
+      - name: Decide whether to update
+        id: decide
+        env:
+          LATEST: ${{ steps.get_version.outputs.latest }}
+          CURRENT: ${{ steps.get_current.outputs.current }}
+        run: |
+          if [ -z "${LATEST}" ] || [ "${LATEST}" = "${CURRENT}" ] \
+             || [ "$(printf '%s\n%s\n' "${CURRENT}" "${LATEST}" | sort -V | tail -n1)" != "${LATEST}" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TOKEN=$(curl -s --retry 3 --retry-delay 5 --retry-all-errors \
+            "https://ghcr.io/token?scope=repository:grengojbo/farm-agent:pull" | jq -r '.token')
+          PLATFORMS=$(curl -s --retry 3 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${TOKEN}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json" \
+            -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+            "https://ghcr.io/v2/grengojbo/farm-agent/manifests/${LATEST}" \
+            | jq -r '[.manifests[]?.platform | "\(.os)/\(.architecture)"] | join(" ")' 2>/dev/null || true)
+          if grep -qw "linux/amd64" <<<"${PLATFORMS}" && grep -qw "linux/arm64" <<<"${PLATFORMS}"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::farm-agent ${LATEST} has no complete multi-arch image yet (found: ${PLATFORMS:-nothing})."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip a version that already failed
+        id: blocked
+        if: steps.decide.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.get_version.outputs.latest }}
+        run: |
+          TAG="auto-update-blocked/agent-${VERSION}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null; then
+            echo "::notice::Skipping farm-agent ${VERSION} - tag ${TAG} still blocks it"
+            echo "blocked=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "blocked=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  validate-agent:
+    name: Validate Farm Agent
+    needs: check-agent
+    if: needs.check-agent.outputs.changed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/_validate.yml
+    with:
+      context: farm-agent
+      version: ${{ needs.check-agent.outputs.version }}
+      smoke: true
+
+  build-agent:
+    name: Build Farm Agent
+    needs: [check-agent, validate-agent]
+    if: needs.check-agent.outputs.changed == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/_build.yml
+    with:
+      context: farm-agent
+      image: ghcr.io/grengojbo/addon-farm-agent
+      version: ${{ needs.check-agent.outputs.version }}
+
+  commit-agent:
+    name: Commit Farm Agent version
+    needs: [check-agent, build-agent]
+    if: needs.check-agent.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # Same push path as commit-stable: main only takes the deploy key.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          ssh-key: ${{ secrets.AUTO_UPDATE_DEPLOY_KEY }}
+
+      - name: Set version, write changelog, push to main
+        env:
+          VERSION: ${{ needs.check-agent.outputs.version }}
+          CURRENT: ${{ needs.check-agent.outputs.current }}
+        run: |
+          sed -i "s/^version: \".*\"/version: \"${VERSION}\"/" farm-agent/config.yaml
+          grep -qxF "version: \"${VERSION}\"" farm-agent/config.yaml \
+            || { echo "::error::version bump to ${VERSION} did not apply to farm-agent/config.yaml"; exit 1; }
+          # The farm repository is private: the changelog names the release, the notes live there.
+          VER="${VERSION}" python3 - <<'PYEOF'
+          import os
+          import re
+
+          path = "farm-agent/CHANGELOG.md"
+          ver = os.environ["VER"]
+          try:
+              with open(path, encoding="utf-8") as f:
+                  old = f.read()
+          except FileNotFoundError:
+              old = ""
+          heading = re.compile(r"^## \d+\.\d+\.\d+[ \t]*$", re.MULTILINE)
+          starts = [m.start() for m in heading.finditer(old)]
+          sections = [old[s:e].strip("\n") for s, e in zip(starts, starts[1:] + [len(old)])]
+          sections = [s for s in sections if s.split("\n", 1)[0].strip() != f"## {ver}"]
+          new = f"## {ver}\n\nfarm-agent {ver} (tag agent-v{ver} in grengojbo/farm)."
+          with open(path, "w", encoding="utf-8", newline="\n") as f:
+              f.write("\n\n".join([new] + sections[:14]) + "\n")
+          PYEOF
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add farm-agent/config.yaml farm-agent/CHANGELOG.md
+          git commit -m "chore: update Farm Agent ${CURRENT} -> ${VERSION}"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              exit 0
+            fi
+            echo "Push rejected (attempt ${attempt}), rebasing onto the current ${GITHUB_REF_NAME}"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+          done
+          echo "::error::could not push the version bump after 3 attempts"
+          exit 1
+
+  block-agent:
+    name: Block Farm Agent on failure
+    needs: [check-agent, validate-agent, build-agent, commit-agent]
+    if: >-
+      always()
+      && needs.check-agent.outputs.changed == 'true'
+      && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the version as blocked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check-agent.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TAG="auto-update-blocked/agent-${VERSION}"
+          gh api "repos/${GH_REPO}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${GITHUB_SHA}" >/dev/null
+          echo "::error::Farm Agent ${VERSION} blocked by tag ${TAG}. Failed run: ${RUN_URL}. Delete the tag once the cause is fixed: git push --delete origin ${TAG}"
 
   # ============================================================
   # DAILY: check -> validate -> build -> commit

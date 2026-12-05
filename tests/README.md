@@ -113,3 +113,19 @@ build or push, commit), the workflow opens an issue titled
 `Auto-update blocked: <channel> <version>` and skips that version while the
 issue is open, so the hourly cron does not retry it forever. Close the issue
 after fixing the cause.
+
+## Fork: farm-agent
+
+`farm-agent/` is the Farm LAN agent, not BamBuddy, and has its own checks:
+
+```bash
+python3 tests/lint.py farm-agent      # per-app rules: no ports/host_network/webui, exec farm-agent
+docker build -t bambuddy:test --build-arg AGENT_VERSION=0.1.0 --build-arg BUILD_ARCH=amd64 farm-agent
+bash tests/farm-agent/image-checks.sh farm-agent bambuddy:test
+bash tests/farm-agent/smoke.sh bambuddy:test
+```
+
+`smoke.sh` runs the mock Supervisor plus `farm-agent/fake_farm.py` inside the app's network
+namespace (so `farm_url` can be `http://localhost`) and checks: the agent calls `/agent/connect`
+with the token, the options reach its environment, no secret is logged, a normal stop exits 0, and a
+missing required option stops the app with a message naming it.

@@ -1,0 +1,33 @@
+# https://developers.home-assistant.io/docs/apps/configuration/#app-configuration
+# Fork: the Farm LAN agent (github.com/grengojbo/farm, PDD §12.1). It only makes outbound
+# connections (WebSocket to Farm, REST to BamBuddy): no ports, no host network, no web UI.
+name: Farm Agent
+version: "0.1.0"
+slug: farm_agent
+stage: stable
+description: LAN agent of the Farm print-farm service - runs whitelisted BamBuddy calls for Farm over an outbound WebSocket.
+url: "https://github.com/grengojbo/homeassistant-app-bambuddy"
+# Prebuilt multi-arch image from GHCR; the Supervisor appends :<version>.
+image: ghcr.io/grengojbo/addon-farm-agent
+arch:
+  - aarch64
+  - amd64
+init: false            # required for s6-overlay v3
+timeout: 20            # the agent stops in well under a second
+options:
+  farm_url: "https://farm.bbox.kiev.ua"
+  agent_token: ""
+  # The Supervisor network gateway is the host, where host-network BamBuddy listens.
+  bambuddy_url: "http://172.30.32.1:8000"
+  bambuddy_api_key: ""
+  bambuddy_connect_client_id: ""
+  bambuddy_connect_client_secret: ""
+  log_level: info
+schema:
+  farm_url: url
+  agent_token: password
+  bambuddy_url: url
+  bambuddy_api_key: password
+  bambuddy_connect_client_id: str?
+  bambuddy_connect_client_secret: password?
+  log_level: list(debug|info|warn|error)
