@@ -65,9 +65,13 @@ jobs:
       context: bambuddy
       smoke: ${{ github.event_name != 'push' || github.ref_name == 'dev' }}
 
+  # Fork: Daily is neither built nor bumped here (see check-daily in auto-update.yml), so its
+  # pinned upstream.digest goes stale once upstream prunes the image and the test can only fail.
   daily:
     name: Daily
-    if: github.event_name != 'workflow_dispatch' || inputs.channel == 'both' || inputs.channel == 'daily'
+    if: >-
+      github.repository_owner == 'Spegeli'
+      && (github.event_name != 'workflow_dispatch' || inputs.channel == 'both' || inputs.channel == 'daily')
     uses: ./.github/workflows/_validate.yml
     with:
       context: bambuddy-daily
