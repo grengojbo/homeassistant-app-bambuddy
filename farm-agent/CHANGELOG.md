@@ -1,3 +1,7 @@
+## 0.1.1
+
+farm-agent 0.1.1 (tag agent-v0.1.1 in grengojbo/farm).
+
 ## 0.1.0
 
 First release: farm-agent 0.1.0 (Farm stage 1) - outbound WebSocket to Farm, the whitelisted
