@@ -2,7 +2,7 @@
 # Fork: the Farm LAN agent (github.com/grengojbo/farm, PDD §12.1). It only makes outbound
 # connections (WebSocket to Farm, REST to BamBuddy): no ports, no host network, no web UI.
 name: Farm Agent
-version: "0.1.1"
+version: "0.2.0"
 slug: farm_agent
 stage: stable
 description: LAN agent of the Farm print-farm service - runs whitelisted BamBuddy calls for Farm over an outbound WebSocket.

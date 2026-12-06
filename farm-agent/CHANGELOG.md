@@ -1,3 +1,7 @@
+## 0.2.0
+
+farm-agent 0.2.0 (tag agent-v0.2.0 in grengojbo/farm).
+
 ## 0.1.1
 
 farm-agent 0.1.1 (tag agent-v0.1.1 in grengojbo/farm).
